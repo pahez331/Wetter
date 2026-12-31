@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Wetter</title>
+<style>
+:root{--bg:#f4f7fb;--card:#fff;--ink:#14285a;--mute:#6b7690;--line:#dde3ee;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#0c1326;--card:#141d36;--ink:#e8eeff;--mute:#94a0bf;--line:#26314f}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:500 16px/1.35 system-ui,sans-serif}
+main{max-width:520px;margin:auto;padding:calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 16px)}
+input,button{font:inherit;color:inherit;border:1px solid var(--line);border-radius:12px;background:var(--card);padding:9px 13px}
+form{display:flex;gap:8px}input{flex:1;min-width:0}
+.chips{display:flex;gap:8px;overflow-x:auto;padding:10px 0}.chips button{white-space:nowrap}
+header{display:flex;justify-content:space-between;align-items:end;margin:6px 0 12px;gap:10px}
+h1{margin:0;font-weight:300;font-size:2rem}.temp{font-size:3.4rem;font-weight:300;line-height:1}
+section{background:var(--card);border-radius:18px;padding:14px;margin-bottom:12px}
+h2{font-size:1rem;margin:0 0 8px}
+canvas{display:block;width:100%;height:52px;border-radius:8px;background:var(--line);touch-action:pan-y}
+#now{height:80px;background:none}
+.row{display:flex;justify-content:space-between;margin:14px 0 6px}.row b{width:60px}
+small,.row span,.axis,.key{color:var(--mute)}
+.axis{display:flex;justify-content:space-between;font-size:.75rem;margin-top:3px}
+#info{position:sticky;top:env(safe-area-inset-top);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:9px 12px;margin-bottom:12px}
+.key{display:flex;flex-wrap:wrap;gap:12px;font-size:.8rem;margin-top:14px}
+.key i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:4px}
+</style>
+</head>
+<body>
+<main>
+<form id="f"><input id="q" placeholder="Ort suchen" aria-label="Ort suchen"><button>Suchen</button><button type="button" id="gps">Standort</button></form>
+<div class="chips" id="chips"></div>
+<header><div><h1 id="ort"></h1><small id="stand"></small></div><div class="temp" id="temp"></div></header>
+<section><h2 id="nowt">Regenradar</h2><canvas id="now"></canvas><div class="axis"><span>Jetzt</span><span>+30</span><span>+60</span><span>+90</span><span>+120 min</span></div></section>
+<div id="info">Tippe oder wische über einen Balken.</div>
+<section><div id="days"></div>
+<div class="key"><span><i style="background:#fcdd46"></i>Sonne</span><span><i style="background:#c4c6ce"></i>Wolken</span><span><i style="background:#343c58"></i>Nacht</span><span><i style="background:#1486ff"></i>Regen, höher ist stärker</span><span><i style="background:#b45cf0"></i>Schnee</span></div></section>
+<small>Wetterdaten: Deutscher Wetterdienst (DWD) über Bright Sky. Ortssuche: Open-Meteo.</small>
+</main>
+<script>
+const $=i=>document.getElementById(i),MIN=60000,API='https://api.brightsky.dev/';
+const store={get(k,d){try{return JSON.parse(localStorage.getItem(k))||d}catch{return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
+let place=store.get('place',{n:'Emmendingen',lat:48.12,lon:7.85}),saved=store.get('saved',[place,{n:'Freiburg',lat:47.99,lon:7.85}]),run=0;
+const json=async(u,p)=>{const r=await fetch(u+'?'+new URLSearchParams(p));if(!r.ok)throw Error(r.status);return r.json()};
+const num=v=>v.toFixed(1).replace('.',','),clock=d=>d.toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'});
+
+// Sonnenauf- und -untergang (NOAA-Näherung)
+function sun(day,lat,lon){
+ const R=Math.PI/180,n=Math.floor((Date.UTC(day.getFullYear(),day.getMonth(),day.getDate())-Date.UTC(day.getFullYear(),0,0))/864e5);
+ const g=2*Math.PI/365*(n-1);
+ const eq=229.18*(.000075+.001868*Math.cos(g)-.032077*Math.sin(g)-.014615*Math.cos(2*g)-.040849*Math.sin(2*g));
+ const dec=.006918-.399912*Math.cos(g)+.070257*Math.sin(g)-.006758*Math.cos(2*g)+.000907*Math.sin(2*g);
+ const h=Math.acos(Math.cos(90.833*R)/(Math.cos(lat*R)*Math.cos(dec))-Math.tan(lat*R)*Math.tan(dec))/R;
+ const at=m=>new Date(Date.UTC(day.getFullYear(),day.getMonth(),day.getDate())+m*MIN);
+ return[at(720-4*(lon+h)-eq),at(720-4*(lon-h)-eq)];
+}
+const mix=(a,b,t)=>`rgb(${a.map((v,i)=>Math.round(v+(b[i]-v)*Math.min(1,Math.max(0,t))))})`;
+const sky=s=>s.night?mix([52,60,88],[112,116,130],s.c):s.c<.55?mix([252,221,70],[238,232,205],s.c*1.6):mix([224,224,228],[150,153,163],(s.c-.55)*2.2);
+const wet=s=>s.r>=.1;
+const word=s=>wet(s)?`${s.snow?'Schnee':'Regen'} ${num(s.r)} mm/h`:s.c<.3?(s.night?'klar':'sonnig'):s.c<.55?'leicht bewölkt':'bewölkt';
+
+async function load(){
+ const id=++run,p=place,now=new Date(),start=new Date(now);start.setHours(0,0,0,0);
+ const end=new Date(start);end.setDate(end.getDate()+10);
+ $('ort').textContent=p.n;$('stand').textContent='Lade DWD-Daten …';chips();
+ const pos={lat:p.lat,lon:p.lon};
+ const [w,rad,cur]=await Promise.allSettled([
+  json(API+'weather',{...pos,date:start.toISOString(),last_date:end.toISOString()}),
+  json(API+'radar',{...pos,distance:1000,format:'plain'}),
+  json(API+'current_weather',pos)]);
+ if(id!==run)return;
+ if(w.status!=='fulfilled'){$('stand').textContent='Keine Daten geladen. Internetverbindung prüfen und Ort neu antippen.';$('days').textContent='';$('temp').textContent='';$('now').width=480;$('nowt').textContent='Regenradar';return}
+ const hours=new Map(w.value.weather.map(x=>[Date.parse(x.timestamp),x]));
+ // Radar: 0,01 mm je 5 min, mittlerer Bildpunkt = gewählter Ort
+ const radar=new Map();
+ if(rad.status==='fulfilled')for(const f of rad.value.radar){
+  const g=f.precipitation_5,xy=rad.value.latlon_position;
+  const row=g[xy?Math.min(g.length-1,Math.round(xy.y)):g.length>>1];
+  const v=row[xy?Math.min(row.length-1,Math.round(xy.x)):row.length>>1];
+  radar.set(Math.floor(Date.parse(f.timestamp)/(5*MIN)),v*.12);
+ }
+ const days=[];
+ for(let d=0;d<10;d++){
+  const day=new Date(start);day.setDate(day.getDate()+d);
+  const [up,down]=sun(day,p.lat,p.lon),slots=[],temps=[];let mm=0;
+  for(let i=0;i<288;i++){
+   const t=new Date(day);t.setMinutes(i*5);
+   // Niederschlag und Sonnenschein gelten für die Stunde VOR dem Zeitstempel
+   const x=hours.get(Math.floor(t/36e5+1)*36e5);
+   if(!x){slots.push(null);continue}
+   const night=t<up||t>=down;
+   const c=!night&&x.sunshine!=null?1-x.sunshine/60:(x.cloud_cover??100)/100;
+   const s={t,night,c,r:x.precipitation||0,temp:x.temperature,snow:['snow','sleet'].includes(x.condition)};
+   const r=radar.get(Math.floor(t/(5*MIN)));
+   if(r!=null){s.r=r;s.radar=true;s.snow=s.snow||(x.temperature<=0)}
+   slots.push(s);mm+=s.r/12;if(x.temperature!=null)temps.push(x.temperature);
+  }
+  if(temps.length)days.push({day,slots,mm,up,down,min:Math.min(...temps),max:Math.max(...temps)});
+ }
+ draw(days,radar,now);
+ const t=cur.status==='fulfilled'?cur.value.weather.temperature:null;
+ $('temp').textContent=t==null?'':Math.round(t)+'°';
+ $('stand').textContent='Stand '+clock(now)+' Uhr'+(radar.size?'':' (Radar nicht erreichbar)');
+}
+function draw(days,radar,now){
+ const cv=$('now');cv.width=480;cv.height=80;const g=cv.getContext('2d'),k=Math.floor(now/(5*MIN));
+ const next=Array.from({length:24},(_,i)=>radar.get(k+i));
+ next.forEach((r,i)=>{const h=r>=.1?Math.min(76,16+30*Math.sqrt(r)):4;g.fillStyle=r>=.1?'#1486ff':'#9aa3b8';if(r!=null)g.fillRect(i*20+2,80-h,16,h)});
+ const first=next.findIndex(r=>r>=.1);
+ $('nowt').textContent=!radar.size?'Regenradar nicht verfügbar':first<0?'2 Stunden trocken':first?`Regen in etwa ${first*5} Minuten`:'Es regnet gerade';
+ $('days').textContent='';
+ days.forEach((d,n)=>{
+  const name=n?d.day.toLocaleDateString('de-DE',{weekday:'short'}):'Heute';
+  const el=document.createElement('div');
+  el.innerHTML=`<div class="row"><b>${name}</b><span>${num(d.mm)} mm</span><div><span>${Math.round(d.min)}°</span>&emsp;${Math.round(d.max)}°</div></div><canvas width="576" height="56"></canvas><div class="axis">${[0,3,6,9,12,15,18,21,24].map(h=>`<span>${h}</span>`).join('')}</div><div class="axis"><span>Aufgang ${clock(d.up)}</span><span>Untergang ${clock(d.down)}</span></div>`;
+  $('days').append(el);
+  const c=el.querySelector('canvas'),x=c.getContext('2d');
+  d.slots.forEach((s,i)=>{if(!s)return;x.fillStyle=sky(s);x.fillRect(i*2,0,2,56);
+   if(wet(s)){const h=56*Math.min(1,.35+.65*Math.sqrt(s.r/4));x.fillStyle=s.snow?'#b45cf0':'#1486ff';x.fillRect(i*2,56-h,2,h)}});
+  if(!n){x.fillStyle='#ef4444';x.fillRect((now.getHours()*12+now.getMinutes()/5)*2-2,0,4,56)}
+  c.onpointerdown=c.onpointermove=e=>{const b=c.getBoundingClientRect(),s=d.slots[Math.min(287,Math.max(0,(e.clientX-b.left)/b.width*288|0))];
+   $('info').textContent=s?`${name}, ${clock(s.t)} Uhr: ${word(s)}, ${s.temp==null?'–':Math.round(s.temp)}° (${s.radar?'Radar':'Stundenwert'})`:'Keine Daten für diese Zeit.'};
+ });
+}
+function chips(){
+ $('chips').textContent='';
+ saved.forEach(s=>{const b=document.createElement('button');b.textContent=(s.n===place.n?'● ':'')+s.n;b.onclick=()=>pick(s);$('chips').append(b)});
+}
+function pick(p){
+ place=p;saved=[p,...saved.filter(s=>s.n!==p.n)].slice(0,6);
+ store.set('place',p);store.set('saved',saved);load();
+}
+$('f').onsubmit=async e=>{
+ e.preventDefault();const name=$('q').value.trim();if(!name)return;
+ try{
+  const r=(await json('https://geocoding-api.open-meteo.com/v1/search',{name,count:1,language:'de',countryCode:'DE'})).results?.[0];
+  if(!r){$('stand').textContent='Ort nicht gefunden.';return}
+  $('q').value='';$('q').blur();pick({n:r.name,lat:+r.latitude.toFixed(2),lon:+r.longitude.toFixed(2)});
+ }catch{$('stand').textContent='Ortssuche nicht erreichbar.'}
+};
+$('gps').onclick=()=>navigator.geolocation.getCurrentPosition(
+ p=>pick({n:'Mein Standort',lat:+p.coords.latitude.toFixed(2),lon:+p.coords.longitude.toFixed(2)}),
+ ()=>$('stand').textContent='Standort nicht freigegeben oder Seite nicht über https geöffnet.');
+setInterval(load,5*MIN);
+document.addEventListener('visibilitychange',()=>document.hidden||load());
+load();
+</script>
+</body>
+</html>

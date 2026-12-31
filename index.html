@@ -28,6 +28,7 @@ small,.row span,.axis,.key{color:var(--mute)}small{display:block}
 #info{position:sticky;top:env(safe-area-inset-top);z-index:2;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:9px 12px;font-variant-numeric:tabular-nums}
 .key{display:flex;flex-wrap:wrap;gap:12px;font-size:.8rem;margin-top:14px}
 .key i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:4px}
+table{width:100%;border-collapse:collapse;font-size:.78rem;text-align:center}th,td{padding:4px 2px;border-top:1px solid var(--line)}
 </style>
 </head>
 <body>
@@ -40,14 +41,17 @@ small,.row span,.axis,.key{color:var(--mute)}small{display:block}
 <small id="sun"></small>
 <section style="margin-top:12px"><div id="days"></div>
 <div class="key"><span><i style="background:#fcdd46"></i>Sonne</span><span><i style="background:#c4c6ce"></i>Wolken</span><span><i style="background:#343c58"></i>Nacht</span><span><i style="background:#1486ff"></i>Regen, höher ist stärker</span><span><i style="background:#b45cf0"></i>Schnee</span></div></section>
-<small>Wetterdaten: Deutscher Wetterdienst (DWD) über Bright Sky. Ortssuche: Open-Meteo.</small>
+<section><h2>Quellenvergleich: Sonne und Regen</h2><table id="src"></table></section>
+<small>Vorhersage: Mittel aus DWD, KNMI, Météo-France und MeteoSwiss über Open-Meteo. Radar und aktuelle Temperatur: DWD über Bright Sky.</small>
 </main>
 <script>
-const $=i=>document.getElementById(i),MIN=60000,API='https://api.brightsky.dev/';
+const $=i=>document.getElementById(i),MIN=60000,API='https://api.brightsky.dev/',OM='https://api.open-meteo.com/v1/forecast';
+const MODELS={icon_seamless:'DWD',knmi_seamless:'KNMI',meteofrance_seamless:'Météo-France',meteoswiss_icon_seamless:'MeteoSwiss'};
 const store={get(k,d){try{return JSON.parse(localStorage.getItem(k))||d}catch{return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
 let place=store.get('place',{n:'Emmendingen',lat:48.12,lon:7.85}),saved=store.get('saved',[place,{n:'Freiburg',lat:47.99,lon:7.85}]),run=0;
 const json=async(u,p)=>{const r=await fetch(u+'?'+new URLSearchParams(p));if(!r.ok)throw Error(r.status);return r.json()};
 const num=v=>v.toFixed(1).replace('.',','),clock=d=>d.toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'});
+const avg=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:null;
 
 // Sonnenauf- und -untergang (NOAA-Näherung)
 function sun(day,lat,lon){
@@ -59,78 +63,114 @@ function sun(day,lat,lon){
  const at=m=>new Date(Date.UTC(day.getFullYear(),day.getMonth(),day.getDate())+m*MIN);
  return[at(720-4*(lon+h)-eq),at(720-4*(lon-h)-eq)];
 }
-const mix=(a,b,t)=>`rgb(${a.map((v,i)=>Math.round(v+(b[i]-v)*Math.min(1,Math.max(0,t))))})`;
-const sky=s=>s.night?mix([52,60,88],[112,116,130],s.c):s.c<.55?mix([252,221,70],[238,232,205],s.c*1.6):mix([224,224,228],[150,153,163],(s.c-.55)*2.2);
-const wet=s=>s.r>=.1;
-const word=s=>wet(s)?`${s.snow?'Schnee':'Regen'} ${num(s.radar?s.r:s.raw)} mm/h`:s.c<.3?(s.night?'klar':'sonnig'):s.c<.55?'leicht bewölkt':'bewölkt';
+const mix=(a,b,t)=>a.map((v,i)=>Math.round(v+(b[i]-v)*Math.min(1,Math.max(0,t))));
+// Tag: Gelbanteil folgt der Sonnenscheindauer. Nacht: Grau folgt der Bewölkung.
+function sky(s){
+ if(s.night)return`rgb(${mix([52,60,88],[112,116,130],s.c)})`;
+ const grey=mix([224,224,228],[150,153,163],(s.c-.4)*1.7);
+ return`rgb(${mix(grey,[252,214,50],(s.sun-.08)/.55)})`;
+}
+const share=r=>Math.min(1,Math.max(.15,Math.sqrt(r/5)));
+const word=s=>s.r>=.1?`${s.snow?'Schnee':'Regen'} ${num(s.r)} mm/h`:s.night?(s.c<.3?'klar':'bewölkt'):s.sun>=.6?'sonnig':s.sun>=.2?'teils sonnig':'bewölkt';
 
+// Ein Stundenwert aus allen Quellen
+function merge(h){
+ const out=new Map();
+ h.time.forEach((t,i)=>{
+  const get=v=>Object.keys(MODELS).map(m=>h[v+'_'+m]?.[i]).filter(x=>x!=null);
+  const rain=get('precipitation'),temp=get('temperature_2m').sort((a,b)=>a-b);
+  if(!temp.length)return;
+  const prob=avg(get('precipitation_probability'))??(rain.length?100*rain.filter(x=>x>=.1).length/rain.length:0);
+  const sunS=avg(get('sunshine_duration')),cloud=avg(get('cloud_cover'));
+  out.set(t*1000,{rain:avg(rain)??0,prob,sun:sunS==null?null:sunS/3600,c:(cloud??100)/100,
+   temp:(temp[(temp.length-1)>>1]+temp[temp.length>>1])/2,snow:(avg(get('snowfall'))??0)>0,n:temp.length});
+ });
+ return out;
+}
 async function load(){
  const id=++run,p=place,now=new Date(),start=new Date(now);start.setHours(0,0,0,0);
- const end=new Date(start);end.setDate(end.getDate()+10);
- $('ort').textContent=p.n;$('stand').textContent='Lade DWD-Daten …';chips();
- const pos={lat:p.lat,lon:p.lon};
- const [w,rad,cur]=await Promise.allSettled([
-  json(API+'weather',{...pos,date:start.toISOString(),last_date:end.toISOString()}),
-  json(API+'radar',{...pos,distance:1000,format:'plain'}),
-  json(API+'current_weather',pos)]);
+ $('ort').textContent=p.n;$('stand').textContent='Lade Wetterdaten …';chips();
+ const pos={lat:p.lat,lon:p.lon},om={latitude:p.lat,longitude:p.lon,timeformat:'unixtime',timezone:'auto'};
+ const [w,rad,cur,q]=await Promise.allSettled([
+  json(OM,{...om,forecast_days:10,models:Object.keys(MODELS),hourly:'temperature_2m,precipitation,precipitation_probability,sunshine_duration,cloud_cover,snowfall'}),
+  json(API+'radar',{...pos,distance:1000,format:'plain',date:new Date(now-10*MIN).toISOString(),last_date:new Date(+now+125*MIN).toISOString()}),
+  json(API+'current_weather',pos),
+  json(OM,{...om,forecast_days:2,minutely_15:'precipitation'})]);
  if(id!==run)return;
- if(w.status!=='fulfilled'){$('stand').textContent='Keine Daten geladen. Internetverbindung prüfen und Ort neu antippen.';$('days').textContent='';$('temp').textContent='';$('now').width=480;$('nowt').textContent='Regenradar';return}
- const hours=new Map(w.value.weather.map(x=>[Date.parse(x.timestamp),x]));
+ if(w.status!=='fulfilled'){$('stand').textContent='Keine Daten geladen. Internetverbindung prüfen und Ort neu antippen.';$('days').textContent='';$('temp').textContent='';$('src').textContent='';return}
+ const hours=merge(w.value.hourly);
  // Radar: 0,01 mm je 5 min, mittlerer Bildpunkt = gewählter Ort
  const radar=new Map();
  if(rad.status==='fulfilled')for(const f of rad.value.radar){
   const g=f.precipitation_5,xy=rad.value.latlon_position;
   const row=g[xy?Math.min(g.length-1,Math.round(xy.y)):g.length>>1];
-  const v=row[xy?Math.min(row.length-1,Math.round(xy.x)):row.length>>1];
-  radar.set(Math.floor(Date.parse(f.timestamp)/(5*MIN)),v*.12);
+  const v=row?.[xy?Math.min(row.length-1,Math.round(xy.x)):row.length>>1];
+  if(v!=null)radar.set(Math.floor(Date.parse(f.timestamp)/(5*MIN)),v*.12);
  }
+ // 15-Minuten-Modell füllt, was das Radar nicht abdeckt
+ const quarter=new Map();
+ if(q.status==='fulfilled')q.value.minutely_15.time.forEach((t,i)=>{const v=q.value.minutely_15.precipitation[i];if(v!=null)quarter.set(t/900,v*4)});
  const days=[];
  for(let d=0;d<10;d++){
   const day=new Date(start);day.setDate(day.getDate()+d);
   const [up,down]=sun(day,p.lat,p.lon),slots=[],temps=[];let mm=0;
   for(let i=0;i<288;i++){
    const t=new Date(day);t.setMinutes(i*5);
-   // Niederschlag und Sonnenschein gelten für die Stunde VOR dem Zeitstempel
+   // Regen und Sonnenschein gelten für die Stunde VOR dem Zeitstempel
    const x=hours.get(Math.floor(t/36e5+1)*36e5);
    if(!x){slots.push(null);continue}
    const night=t<up||t>=down;
-   const cloud=y=>!night&&y.sunshine!=null?1-y.sunshine/60:(y.cloud_cover??100)/100;
-   const pos2=t/36e5-.5,h0=Math.floor(pos2),f=pos2-h0;
-   const a=hours.get((h0+1)*36e5)||x,b=hours.get((h0+2)*36e5)||x;
-   const lerp=(u,v)=>u+(v-u)*f;
-   const c=lerp(cloud(a),cloud(b)),raw=x.precipitation||0;
-   const s={t,night,c,r:raw>=.1?Math.max(.1,lerp(a.precipitation||0,b.precipitation||0)):0,raw,temp:x.temperature,snow:['snow','sleet'].includes(x.condition)};
+   const s={t,night,c:x.c,sun:night?0:x.sun??1-x.c,r:x.prob>15&&x.rain>=.1?x.rain:0,prob:x.prob,temp:x.temp,snow:x.snow,n:x.n};
    const r=radar.get(Math.floor(t/(5*MIN)));
-   if(r!=null){s.r=r;s.radar=true;s.snow=s.snow||(x.temperature<=0)}
-   slots.push(s);mm+=(s.radar?s.r:raw)/12;if(x.temperature!=null)temps.push(x.temperature);
+   if(r!=null){s.r=r>=.1?r:0;s.radar=true;s.snow=x.temp<=0}
+   slots.push(s);mm+=s.r/12;temps.push(x.temp);
   }
   if(temps.length)days.push({day,slots,mm,up,down,min:Math.min(...temps),max:Math.max(...temps)});
  }
- draw(days,radar,now);
- const t=cur.status==='fulfilled'?cur.value.weather.temperature:null;
+ draw(days,radar,quarter,now);
+ table(days,w.value.hourly);
+ const t=cur.status==='fulfilled'?cur.value.weather?.temperature:null;
  $('temp').textContent=t==null?'':Math.round(t)+'°';
  $('stand').textContent='Stand '+clock(now)+' Uhr'+(radar.size?'':' (Radar nicht erreichbar)');
 }
-function draw(days,radar,now){
+function draw(days,radar,quarter,now){
  const cv=$('now');cv.width=480;cv.height=90;const g=cv.getContext('2d'),k=Math.floor(now/(5*MIN));
- const next=Array.from({length:24},(_,i)=>radar.get(k+i));
- next.forEach((r,i)=>{const h=r>=.1?Math.max(4,Math.min(1,r/4)*86):4;g.fillStyle=r>=.1?'#1486ff':'#bfc3cd';if(r!=null)g.fillRect(i*20+2,90-h,16,h)});
- const first=next.findIndex(r=>r>=.1);
- $('nowt').textContent=!radar.size?'Regenradar nicht verfügbar':first<0?'2 Stunden trocken':first?`Regen in etwa ${first*5} Minuten`:'Es regnet gerade';
+ const next=Array.from({length:24},(_,i)=>{const r=radar.get(k+i);return r!=null?{r,radar:true}:{r:quarter.get(Math.floor((k+i)/3))}});
+ let sum=0;
+ next.forEach((x,i)=>{if(x.r==null)return;const wet=x.r>=.1,h=wet?86*share(x.r):4;sum+=wet?x.r/12:0;
+  g.globalAlpha=x.radar?1:.55;g.fillStyle=wet?'#1486ff':'#bfc3cd';g.fillRect(i*20+2,90-h,16,h)});
+ g.globalAlpha=1;
+ const first=next.findIndex(x=>x.r>=.1),known=next.filter(x=>x.r!=null).length;
+ $('nowt').textContent=!known?'Keine Kurzfristdaten':first<0?'2 Stunden trocken':(first?`Regen in etwa ${first*5} Minuten`:'Es regnet gerade')+`, ${num(sum)} mm`;
  $('days').textContent='';
  $('sun').textContent=days.length?`Sonnenaufgang ${clock(days[0].up)} Uhr, Sonnenuntergang ${clock(days[0].down)} Uhr`:'';
  days.forEach((d,n)=>{
   const name=n?d.day.toLocaleDateString('de-DE',{weekday:'short'}):'Heute';
   const el=document.createElement('div');
-  el.innerHTML=`<div class="row"><b>${name}</b><span>${num(d.mm)} mm</span><div><span>${Math.round(d.min)}°</span>&emsp;${Math.round(d.max)}°</div></div><canvas width="576" height="56"></canvas><div class="axis">${[0,3,6,9,12,15,18,21,24].map(h=>`<span style="left:${h/.24}%">${h}</span>`).join('')}</div>`;
+  el.innerHTML=`<div class="row"><b>${name}</b><span>${num(d.mm)} mm</span><div><span>${Math.round(d.min)}°</span>&emsp;${Math.round(d.max)}°</div></div><canvas width="1152" height="128" aria-label="Verlauf ${name}"></canvas><div class="axis">${[0,3,6,9,12,15,18,21,24].map(h=>`<span style="left:${h/.24}%">${h}</span>`).join('')}</div>`;
   $('days').append(el);
-  const c=el.querySelector('canvas'),x=c.getContext('2d');
-  d.slots.forEach((s,i)=>{if(!s)return;x.fillStyle=sky(s);x.fillRect(i*2,0,2,56);
-   if(wet(s)){const h=56*Math.min(1,.35+.65*Math.sqrt(s.r/4));x.fillStyle=s.snow?'#b45cf0':'#1486ff';x.fillRect(i*2,56-h,2,h)}});
-  if(!n){x.fillStyle='#ef4444';x.fillRect((now.getHours()*12+now.getMinutes()/5)*2-2,0,4,56)}
-  c.onpointerdown=c.onpointermove=e=>{const b=c.getBoundingClientRect(),s=d.slots[Math.min(287,Math.max(0,(e.clientX-b.left)/b.width*288|0))];
-   $('info').textContent=s?`${name}, ${clock(s.t)} Uhr: ${word(s)}, ${s.temp==null?'–':Math.round(s.temp)}° (${s.radar?'Radar':'Stundenwert'})`:'Keine Daten für diese Zeit.'};
+  const c=el.querySelector('canvas'),x=c.getContext('2d'),blocks=[];let b=null;
+  d.slots.forEach((s,i)=>{if(!s){b=null;return}x.fillStyle=sky(s);x.fillRect(i*4,0,4,128);
+   if(!s.r){b=null;return}
+   const h=128*share(s.r);x.fillStyle=s.snow?'#b45cf0':'#1486ff';x.fillRect(i*4,128-h,4,h);
+   if(!b)blocks.push(b={from:i,to:i,mm:0});b.to=i;b.mm+=s.r/12});
+  // Regenmenge je Schauer in den Balken schreiben
+  x.font='700 40px system-ui';x.textAlign='center';x.lineWidth=7;x.strokeStyle='#0c1326';x.fillStyle='#fff';let edge=0;
+  blocks.forEach(b=>{if(b.mm<.1)return;const t=num(b.mm),half=x.measureText(t).width/2+6;
+   const mid=Math.min(1152-half,Math.max(half,(b.from+b.to+1)*2));
+   if(mid-half<edge)return;edge=mid+half;x.strokeText(t,mid,42);x.fillText(t,mid,42)});
+  if(!n){x.fillStyle='#ef4444';x.fillRect((now.getHours()*12+now.getMinutes()/5)*4-3,0,6,128)}
+  c.onpointerdown=c.onpointermove=e=>{const box=c.getBoundingClientRect(),s=d.slots[Math.min(287,Math.max(0,(e.clientX-box.left)/box.width*288|0))];
+   $('info').textContent=s?`${name}, ${clock(s.t)} Uhr: ${word(s)}, ${Math.round(s.temp)}° (${s.radar?'Radar':`Regenrisiko ${Math.round(s.prob)} %, ${s.n} Quellen`})`:'Keine Daten für diese Zeit.'};
  });
+}
+// Sonnenstunden und Regen je Quelle zum Vergleichen
+function table(days,h){
+ const cell=(d,m)=>{let s=0,r=0,n=0;const a=+d.day/1000,b=a+86400;
+  h.time.forEach((t,i)=>{if(t<=a||t>b)return;const u=h['sunshine_duration_'+m]?.[i],v=h['precipitation_'+m]?.[i];if(u!=null&&v!=null){s+=u/3600;r+=v;n++}});
+  return n>=20?`${Math.round(s)} h<br><small>${num(r)} mm</small>`:'–'};
+ $('src').innerHTML='<tr><th></th>'+Object.values(MODELS).map(x=>`<th>${x}</th>`).join('')+'</tr>'+
+  days.slice(0,7).map((d,n)=>`<tr><th>${n?d.day.toLocaleDateString('de-DE',{weekday:'short'}):'Heute'}</th>${Object.keys(MODELS).map(m=>`<td>${cell(d,m)}</td>`).join('')}</tr>`).join('');
 }
 function chips(){
  $('chips').textContent='';

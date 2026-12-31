@@ -5,37 +5,40 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>Wetter</title>
+<link href="https://fonts.googleapis.com/css2?family=Sofia+Sans:wght@300;500;700&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#f4f7fb;--card:#fff;--ink:#14285a;--mute:#6b7690;--line:#dde3ee;color-scheme:light dark}
-@media(prefers-color-scheme:dark){:root{--bg:#0c1326;--card:#141d36;--ink:#e8eeff;--mute:#94a0bf;--line:#26314f}}
+:root{--bg:#0c1326;--card:#141d36;--ink:#e8eeff;--mute:#94a0bf;--line:#26314f;color-scheme:dark}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:500 16px/1.35 system-ui,sans-serif}
+body{margin:0;background:var(--bg);color:var(--ink);font:500 16px/1.35 "Sofia Sans",system-ui,sans-serif}
 main{max-width:520px;margin:auto;padding:calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 16px)}
-input,button{font:inherit;color:inherit;border:1px solid var(--line);border-radius:12px;background:var(--card);padding:9px 13px}
-form{display:flex;gap:8px}input{flex:1;min-width:0}
-.chips{display:flex;gap:8px;overflow-x:auto;padding:10px 0}.chips button{white-space:nowrap}
-header{display:flex;justify-content:space-between;align-items:end;margin:6px 0 12px;gap:10px}
-h1{margin:0;font-weight:300;font-size:2rem}.temp{font-size:3.4rem;font-weight:300;line-height:1}
-section{background:var(--card);border-radius:18px;padding:14px;margin-bottom:12px}
+input{width:100%;font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:11px 14px}
+.chips{display:flex;gap:8px;overflow-x:auto;padding:10px 0}
+button{font:inherit;color:inherit;background:none;border:1px solid var(--line);border-radius:20px;padding:5px 13px;white-space:nowrap}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+header{display:flex;justify-content:space-between;align-items:end;margin:8px 0 14px;gap:10px}
+h1{margin:0;font-weight:300;font-size:2.2rem}.temp{font-size:3.6rem;font-weight:300;line-height:1}
+section{background:var(--card);border-radius:18px;padding:14px;margin-bottom:14px}
 h2{font-size:1rem;margin:0 0 8px}
-canvas{display:block;width:100%;height:52px;border-radius:8px;background:var(--line);touch-action:pan-y}
-#now{height:80px;background:none}
-.row{display:flex;justify-content:space-between;margin:14px 0 6px}.row b{width:60px}
-small,.row span,.axis,.key{color:var(--mute)}
-.axis{display:flex;justify-content:space-between;font-size:.75rem;margin-top:3px}
-#info{position:sticky;top:env(safe-area-inset-top);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:9px 12px;margin-bottom:12px}
+canvas{display:block;width:100%;border-radius:8px;touch-action:pan-y}
+.row{display:flex;justify-content:space-between;margin:14px 0 6px}.row b{width:56px}
+small,.row span,.axis,.key{color:var(--mute)}small{display:block}
+.axis{position:relative;height:1.35em;font-size:.75rem;margin-top:4px}
+.axis span{position:absolute;transform:translateX(-50%);white-space:nowrap}
+.axis span:first-child{transform:none}.axis span:last-child{transform:translateX(-100%)}
+#info{position:sticky;top:env(safe-area-inset-top);z-index:2;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:9px 12px;font-variant-numeric:tabular-nums}
 .key{display:flex;flex-wrap:wrap;gap:12px;font-size:.8rem;margin-top:14px}
 .key i{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:4px}
 </style>
 </head>
 <body>
 <main>
-<form id="f"><input id="q" placeholder="Ort suchen" aria-label="Ort suchen"><button>Suchen</button><button type="button" id="gps">Standort</button></form>
+<form id="f"><input id="q" placeholder="Ort suchen und Enter drücken" aria-label="Ort suchen" enterkeyhint="search"></form>
 <div class="chips" id="chips"></div>
 <header><div><h1 id="ort"></h1><small id="stand"></small></div><div class="temp" id="temp"></div></header>
-<section><h2 id="nowt">Regenradar</h2><canvas id="now"></canvas><div class="axis"><span>Jetzt</span><span>+30</span><span>+60</span><span>+90</span><span>+120 min</span></div></section>
+<section><h2 id="nowt">Regen in den nächsten 2 Stunden</h2><canvas id="now"></canvas><div class="axis"><span style="left:0">Jetzt</span><span style="left:25%">+30</span><span style="left:50%">+60</span><span style="left:75%">+90</span><span style="left:100%">+120 min</span></div></section>
 <div id="info">Tippe oder wische über einen Balken.</div>
-<section><div id="days"></div>
+<small id="sun"></small>
+<section style="margin-top:12px"><div id="days"></div>
 <div class="key"><span><i style="background:#fcdd46"></i>Sonne</span><span><i style="background:#c4c6ce"></i>Wolken</span><span><i style="background:#343c58"></i>Nacht</span><span><i style="background:#1486ff"></i>Regen, höher ist stärker</span><span><i style="background:#b45cf0"></i>Schnee</span></div></section>
 <small>Wetterdaten: Deutscher Wetterdienst (DWD) über Bright Sky. Ortssuche: Open-Meteo.</small>
 </main>
@@ -59,7 +62,7 @@ function sun(day,lat,lon){
 const mix=(a,b,t)=>`rgb(${a.map((v,i)=>Math.round(v+(b[i]-v)*Math.min(1,Math.max(0,t))))})`;
 const sky=s=>s.night?mix([52,60,88],[112,116,130],s.c):s.c<.55?mix([252,221,70],[238,232,205],s.c*1.6):mix([224,224,228],[150,153,163],(s.c-.55)*2.2);
 const wet=s=>s.r>=.1;
-const word=s=>wet(s)?`${s.snow?'Schnee':'Regen'} ${num(s.r)} mm/h`:s.c<.3?(s.night?'klar':'sonnig'):s.c<.55?'leicht bewölkt':'bewölkt';
+const word=s=>wet(s)?`${s.snow?'Schnee':'Regen'} ${num(s.radar?s.r:s.raw)} mm/h`:s.c<.3?(s.night?'klar':'sonnig'):s.c<.55?'leicht bewölkt':'bewölkt';
 
 async function load(){
  const id=++run,p=place,now=new Date(),start=new Date(now);start.setHours(0,0,0,0);
@@ -91,11 +94,15 @@ async function load(){
    const x=hours.get(Math.floor(t/36e5+1)*36e5);
    if(!x){slots.push(null);continue}
    const night=t<up||t>=down;
-   const c=!night&&x.sunshine!=null?1-x.sunshine/60:(x.cloud_cover??100)/100;
-   const s={t,night,c,r:x.precipitation||0,temp:x.temperature,snow:['snow','sleet'].includes(x.condition)};
+   const cloud=y=>!night&&y.sunshine!=null?1-y.sunshine/60:(y.cloud_cover??100)/100;
+   const pos2=t/36e5-.5,h0=Math.floor(pos2),f=pos2-h0;
+   const a=hours.get((h0+1)*36e5)||x,b=hours.get((h0+2)*36e5)||x;
+   const lerp=(u,v)=>u+(v-u)*f;
+   const c=lerp(cloud(a),cloud(b)),raw=x.precipitation||0;
+   const s={t,night,c,r:raw>=.1?Math.max(.1,lerp(a.precipitation||0,b.precipitation||0)):0,raw,temp:x.temperature,snow:['snow','sleet'].includes(x.condition)};
    const r=radar.get(Math.floor(t/(5*MIN)));
    if(r!=null){s.r=r;s.radar=true;s.snow=s.snow||(x.temperature<=0)}
-   slots.push(s);mm+=s.r/12;if(x.temperature!=null)temps.push(x.temperature);
+   slots.push(s);mm+=(s.radar?s.r:raw)/12;if(x.temperature!=null)temps.push(x.temperature);
   }
   if(temps.length)days.push({day,slots,mm,up,down,min:Math.min(...temps),max:Math.max(...temps)});
  }
@@ -105,16 +112,17 @@ async function load(){
  $('stand').textContent='Stand '+clock(now)+' Uhr'+(radar.size?'':' (Radar nicht erreichbar)');
 }
 function draw(days,radar,now){
- const cv=$('now');cv.width=480;cv.height=80;const g=cv.getContext('2d'),k=Math.floor(now/(5*MIN));
+ const cv=$('now');cv.width=480;cv.height=90;const g=cv.getContext('2d'),k=Math.floor(now/(5*MIN));
  const next=Array.from({length:24},(_,i)=>radar.get(k+i));
- next.forEach((r,i)=>{const h=r>=.1?Math.min(76,16+30*Math.sqrt(r)):4;g.fillStyle=r>=.1?'#1486ff':'#9aa3b8';if(r!=null)g.fillRect(i*20+2,80-h,16,h)});
+ next.forEach((r,i)=>{const h=r>=.1?Math.max(4,Math.min(1,r/4)*86):4;g.fillStyle=r>=.1?'#1486ff':'#bfc3cd';if(r!=null)g.fillRect(i*20+2,90-h,16,h)});
  const first=next.findIndex(r=>r>=.1);
  $('nowt').textContent=!radar.size?'Regenradar nicht verfügbar':first<0?'2 Stunden trocken':first?`Regen in etwa ${first*5} Minuten`:'Es regnet gerade';
  $('days').textContent='';
+ $('sun').textContent=days.length?`Sonnenaufgang ${clock(days[0].up)} Uhr, Sonnenuntergang ${clock(days[0].down)} Uhr`:'';
  days.forEach((d,n)=>{
   const name=n?d.day.toLocaleDateString('de-DE',{weekday:'short'}):'Heute';
   const el=document.createElement('div');
-  el.innerHTML=`<div class="row"><b>${name}</b><span>${num(d.mm)} mm</span><div><span>${Math.round(d.min)}°</span>&emsp;${Math.round(d.max)}°</div></div><canvas width="576" height="56"></canvas><div class="axis">${[0,3,6,9,12,15,18,21,24].map(h=>`<span>${h}</span>`).join('')}</div><div class="axis"><span>Aufgang ${clock(d.up)}</span><span>Untergang ${clock(d.down)}</span></div>`;
+  el.innerHTML=`<div class="row"><b>${name}</b><span>${num(d.mm)} mm</span><div><span>${Math.round(d.min)}°</span>&emsp;${Math.round(d.max)}°</div></div><canvas width="576" height="56"></canvas><div class="axis">${[0,3,6,9,12,15,18,21,24].map(h=>`<span style="left:${h/.24}%">${h}</span>`).join('')}</div>`;
   $('days').append(el);
   const c=el.querySelector('canvas'),x=c.getContext('2d');
   d.slots.forEach((s,i)=>{if(!s)return;x.fillStyle=sky(s);x.fillRect(i*2,0,2,56);
@@ -126,7 +134,9 @@ function draw(days,radar,now){
 }
 function chips(){
  $('chips').textContent='';
- saved.forEach(s=>{const b=document.createElement('button');b.textContent=(s.n===place.n?'● ':'')+s.n;b.onclick=()=>pick(s);$('chips').append(b)});
+ const add=(t,on,fn)=>{const b=document.createElement('button');b.type='button';b.textContent=t;b.setAttribute('aria-pressed',on);b.onclick=fn;$('chips').append(b)};
+ saved.filter(x=>x.n!=='Mein Standort').forEach(x=>add(x.n,x.n===place.n,()=>pick(x)));
+ add('Mein Standort',place.n==='Mein Standort',locate);
 }
 function pick(p){
  place=p;saved=[p,...saved.filter(s=>s.n!==p.n)].slice(0,6);
@@ -140,7 +150,7 @@ $('f').onsubmit=async e=>{
   $('q').value='';$('q').blur();pick({n:r.name,lat:+r.latitude.toFixed(2),lon:+r.longitude.toFixed(2)});
  }catch{$('stand').textContent='Ortssuche nicht erreichbar.'}
 };
-$('gps').onclick=()=>navigator.geolocation.getCurrentPosition(
+const locate=()=>navigator.geolocation.getCurrentPosition(
  p=>pick({n:'Mein Standort',lat:+p.coords.latitude.toFixed(2),lon:+p.coords.longitude.toFixed(2)}),
  ()=>$('stand').textContent='Standort nicht freigegeben oder Seite nicht über https geöffnet.');
 setInterval(load,5*MIN);
